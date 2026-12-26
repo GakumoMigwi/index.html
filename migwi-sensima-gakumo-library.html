@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Migwi "Sensima" Gakumo Library</title>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/umd/zxing-browser.min.js"></script>
+<style>
+:root{--bg:#f3f5f2;--card:#fff;--ink:#17241f;--mute:#5d6b65;--line:#d5ddd8;--acc:#1f5c4a;--on:#fff;--warn:#a8322d}
+@media(prefers-color-scheme:dark){:root{--bg:#101815;--card:#18231f;--ink:#e8efeb;--mute:#9fb0a8;--line:#2d3d37;--acc:#7cc4a8;--on:#0d1a15;--warn:#ff8f87}}
+:root[data-t=light]{--bg:#f3f5f2;--card:#fff;--ink:#17241f;--mute:#5d6b65;--line:#d5ddd8;--acc:#1f5c4a;--on:#fff;--warn:#a8322d}
+:root[data-t=dark]{--bg:#101815;--card:#18231f;--ink:#e8efeb;--mute:#9fb0a8;--line:#2d3d37;--acc:#7cc4a8;--on:#0d1a15;--warn:#ff8f87}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;padding-bottom:80px}
+header{padding:20px 16px 8px;border-bottom:4px double var(--acc)}h1{margin:0;font:600 1.6rem Georgia,serif}
+nav{display:flex;gap:6px;overflow-x:auto;padding:10px 16px}main{padding:0 16px;max-width:1000px;margin:auto}
+button,.btn{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+.on,.pri{background:var(--acc);color:var(--on);border-color:var(--acc)}
+input,select,textarea{font:inherit;width:100%;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;margin:10px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.card img{width:100%;height:170px;object-fit:contain}.num{font:600 1.8rem Georgia,serif}small{color:var(--mute);display:block}
+.late{border-color:var(--warn)}.late small{color:var(--warn)}
+.bar{height:8px;background:var(--acc);border-radius:4px}
+#scan{position:fixed;right:16px;bottom:16px;border-radius:30px;padding:14px 20px}
+dialog{width:min(94vw,520px);max-height:90vh;border:0;border-radius:10px;background:var(--bg);color:var(--ink)}
+label{display:block;margin:8px 0;font-size:.9rem}video{width:100%;border-radius:8px;background:#000}
+</style></head><body>
+<header><h1>Migwi "Sensima" Gakumo Library</h1><small>Books owned, read, wished for and lent</small></header>
+<nav id="nav"></nav><main id="main"></main>
+<button id="scan" class="pri" onclick="go('Scan')">Scan ISBN</button>
+<dialog id="dlg"></dialog>
+<script>
+const $=s=>document.querySelector(s);
+const STATUS=['Want to Read','Not Started','Currently Reading','On Hold','Finished','Abandoned'];
+const GENRES='Fiction, Non-fiction, African Literature, Kenyan Literature, History, Biography, Business, Personal Development, Philosophy, Politics, Religion, Science and Technology, Travel, Poetry, Other';
+let S={books:[],loans:[],wish:[],quotes:[],goal:12,days:3,backup:''},db,view='Dashboard',q='',filt='',sort='title',ctl;
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const today=()=>new Date().toLocaleDateString('en-CA');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const byId=(k,id)=>S[k].find(x=>x.id===id);
+const open=id=>S.loans.find(l=>l.book===id&&!l.returned);
+function save(){if(!db)return alert('Storage unavailable: export a backup now.');const t=db.transaction('s','readwrite');t.objectStore('s').put(S,'all');t.onerror=()=>alert('Save failed. Export a backup.')}
+const isbn13=v=>{let s=String(v||'').replace(/[^0-9X]/gi,'');if(s.length!==10)return s;s='978'+s.slice(0,9);let t=[...s].reduce((a,d,i)=>a+d*(i%2?3:1),0);return s+(10-t%10)%10};
+
+const F={
+books:['title*','subtitle','authors','isbn','publisher','year','edition','language','pages:number','genres','tags','description:area','cover','series','volume','acquired:date','price:number','currency','place','format:Physical|Digital','condition:New|Excellent|Good|Fair|Poor','shelf','giftedBy','signed:No|Yes','status:'+STATUS.join('|'),'page:number','started:date','target:date','finished:date','rating:|1|2|3|4|5','recommend:|Yes|No','review:area','notes:area','favourite:No|Yes','archived:No|Yes'],
+loans:['borrower*','phone','email','relationship','out:date','due:date','returned:date','state:Lent Out|Returned|Lost/Damaged','conditionOut','conditionBack','notes:area'],
+wish:['title*','authors','isbn','cover','price:number','source','priority:Medium|High|Low','added:date','notes:area'],
+quotes:['book*','text:area','page:number','date:date','tags']};
+
+function form(k,item={},extra={}){
+ const d=$('#dlg'),old=!!byId(k,item.id),v={currency:'KES',out:today(),added:today(),date:today(),acquired:k==='books'&&!old?today():'',status:'Not Started',...item};
+ d.innerHTML='<form>'+F[k].map(f=>{let [n,t='text']=f.split(':');const req=n.endsWith('*');n=n.replace('*','');
+  const val=esc(v[n]),lab=n.replace(/([A-Z])/g,' $1');
+  const el=t==='area'?`<textarea name="${n}">${val}</textarea>`:t.includes('|')?`<select name="${n}">${t.split('|').map(o=>`<option ${o==v[n]?'selected':''}>${o}</option>`).join('')}</select>`:`<input name="${n}" type="${t}" value="${val}" ${req?'required':''}>`;
+  return `<label>${lab}${el}</label>`}).join('')+`<button class="pri">Save</button> <button type="button" onclick="dlg.close()">Cancel</button> ${old?`<button type="button" id="del">Delete</button>`:''}</form>`;
+ d.querySelector('form').onsubmit=e=>{e.preventDefault();const o={...item,...extra,...Object.fromEntries(new FormData(e.target)),id:item.id||uid()};
+  if(k==='books'){const i=isbn13(o.isbn),dup=i&&S.books.find(b=>b.id!==o.id&&isbn13(b.isbn)===i);if(dup)return alert('Already in the library: '+dup.title);
+   o.code=o.code||'GKL-'+String(S.next=(S.next||0)+1).padStart(4,'0');if(o.status==='Finished'&&!o.finished)o.finished=today()}
+  if(k==='loans'){if(o.returned)o.state='Returned';if(o.state==='Returned'&&!o.returned)o.returned=today()}
+  const n=S[k].findIndex(x=>x.id===o.id);n<0?S[k].push(o):S[k][n]=o;save();d.close();render()};
+ if(old)d.querySelector('#del').onclick=()=>{if(k==='books'&&S.loans.some(l=>l.book===item.id))return alert('This book has loan history. Set archived to Yes instead.');
+  if(confirm('Delete this record?')){S[k]=S[k].filter(x=>x.id!==item.id);save();d.close();render()}};
+ d.showModal();
+}
+const edit=(k,id)=>form(k,byId(k,id));
+function lend(id){if(open(id))return alert('This book is already on loan.');form('loans',{},{book:id})}
+function buy(id){const w=byId('wish',id);form('books',{title:w.title,authors:w.authors,isbn:w.isbn,cover:w.cover,price:w.price,acquired:today()},{wishId:id});
+ $('#dlg form').addEventListener('submit',()=>{if(S.books.some(b=>b.wishId===id)){S.wish=S.wish.filter(x=>x.id!==id);save();render()}})}
+function remind(id){const l=byId('loans',id),m=`Hello ${l.borrower}, a gentle reminder about "${byId('books',l.book)?.title}"${l.due?', due back on '+l.due:''}. Thank you!`;
+ navigator.clipboard.writeText(m).then(()=>alert('Message copied'),()=>prompt('Copy this message',m))}
+
+const bars=o=>Object.entries(o).map(([k,n],_,a)=>`<div>${esc(k)}: ${n}<div class="bar" style="width:${n/Math.max(...a.map(x=>x[1]))*100}%"></div></div>`).join('')||'<small>No records yet</small>';
+const count=a=>a.filter(Boolean).reduce((o,k)=>(o[k]=(o[k]||0)+1,o),{});
+const split=v=>String(v||'').split(',').map(s=>s.trim()).filter(Boolean);
+const tile=(l,n)=>`<div class="card"><div class="num">${n}</div>${l}</div>`;
+const card=b=>`<div class="card" onclick="edit('books','${b.id}')">${b.cover?`<img src="${esc(b.cover)}" alt="">`:''}<b>${esc(b.title)}</b><small>${esc(b.authors)}</small><small>${esc(b.code)}, ${b.status}${open(b.id)?', on loan':''}${b.status==='Currently Reading'&&b.pages?', '+Math.min(100,Math.round((b.page||0)/b.pages*100))+'%':''}</small><button onclick="event.stopPropagation();lend('${b.id}')">Lend</button></div>`;
+function list(){const t=q.toLowerCase();let a=S.books.filter(b=>b.archived!=='Yes'||filt==='Archived');
+ const f={'Read Books':b=>b.status==='Finished','Unread Books':b=>b.status!=='Finished','Currently Reading':b=>b.status==='Currently Reading'}[view];if(f)a=a.filter(f);
+ if(filt)a=a.filter(b=>filt==='Archived'?b.archived==='Yes':filt==='On loan'?open(b.id):filt==='Favourites'?b.favourite==='Yes':[b.status,b.format,b.condition].includes(filt));
+ a=a.filter(b=>Object.values(b).join(' ').toLowerCase().includes(t)).sort((x,y)=>String(x[sort]||'').localeCompare(String(y[sort]||''),'en',{numeric:true}));
+ $('#list').innerHTML=a.map(card).join('')||'<p>No books here. Add one or scan an ISBN.</p>'}
+
+const V={
+Dashboard(){const B=S.books.filter(b=>b.archived!=='Yes'),y=today().slice(0,4),done=B.filter(b=>b.status==='Finished'),yr=done.filter(b=>b.finished?.startsWith(y)),out=S.loans.filter(l=>!l.returned&&l.state==='Lent Out');
+ const soon=new Date(Date.now()+S.days*864e5).toLocaleDateString('en-CA'),due=out.filter(l=>l.due&&l.due<=soon),rated=done.filter(b=>+b.rating);
+ return (B.length&&(!S.backup||Date.now()-new Date(S.backup)>2592e6)?'<p class="card late">Back up your library in Settings.</p>':'')+
+ due.map(l=>`<p class="card late">${esc(byId('books',l.book)?.title)} with ${esc(l.borrower)}, due ${l.due}</p>`).join('')+
+ `<div class="grid">${tile('Books',B.length)+tile('Read',done.length)+tile('Reading',B.filter(b=>b.status==='Currently Reading').length)+tile('Unread',B.length-done.length)+tile('On loan',out.length)+tile('Overdue',out.filter(l=>l.due&&l.due<today()).length)+tile('Goal '+y,yr.length+'/'+S.goal)+tile('Authors',Object.keys(count(B.flatMap(b=>split(b.authors)))).length)+tile('Genres',Object.keys(count(B.flatMap(b=>split(b.genres)))).length)+tile('Pages read',done.reduce((a,b)=>a+(+b.pages||0),0))+tile('Average rating',rated.length?(rated.reduce((a,b)=>a+ +b.rating,0)/rated.length).toFixed(1):'–')+tile('Spent (KES)',B.filter(b=>b.currency==='KES').reduce((a,b)=>a+(+b.price||0),0).toLocaleString())}</div>
+ <h3>Books by genre</h3>${bars(count(B.flatMap(b=>split(b.genres))))}<h3>Finished by month</h3>${bars(count(done.map(b=>b.finished?.slice(0,7)).sort()))}<h3>Acquired by year</h3>${bars(count(B.map(b=>b.acquired?.slice(0,4)).sort()))}<h3>Recently added</h3><div class="grid">${B.slice(-4).reverse().map(card).join('')}</div>`},
+'My Books'(){setTimeout(list);return `<p><button class="pri" onclick="form('books')">Add book</button> <button onclick="pick()">Pick my next read</button></p>
+ <input placeholder="Search title, author, ISBN, tag, shelf, note" value="${esc(q)}" oninput="q=this.value;list()">
+ <div class="grid"><select onchange="filt=this.value;list()">${['',...STATUS,'On loan','Favourites','Physical','Digital','New','Excellent','Good','Fair','Poor','Archived'].map(o=>`<option value="${o}" ${o===filt?'selected':''}>${o||'All books'}</option>`).join('')}</select>
+ <select onchange="sort=this.value;list()">${['title','authors','acquired','year','status'].map(o=>`<option ${o===sort?'selected':''}>${o}</option>`).join('')}</select></div><div class="grid" id="list"></div>`},
+'Book Loans'(){return '<p><button onclick="csv(\'loans\')">Export loans</button> Lend from any book card.</p>'+[...S.loans].sort((a,b)=>!!a.returned-!!b.returned).map(l=>`<p class="card ${!l.returned&&l.due&&l.due<today()?'late':''}"><b>${esc(byId('books',l.book)?.title)}</b><small>${esc(l.borrower)} ${esc(l.phone)}. Lent ${l.out}, due ${l.due||'not set'}. ${l.returned?'Returned '+l.returned:l.state}</small>${l.returned?'':`<button onclick="back('${l.id}')">Return book</button> <button onclick="remind('${l.id}')">Copy WhatsApp reminder</button> `}<button onclick="edit('loans','${l.id}')">Edit</button></p>`).join('')},
+Wishlist(){return `<p><button class="pri" onclick="form('wish')">Add wish</button> ${S.wish.length} books, estimated KES ${S.wish.reduce((a,w)=>a+(+w.price||0),0).toLocaleString()}</p>`+S.wish.map(w=>`<p class="card"><b>${esc(w.title)}</b><small>${esc(w.authors)}, ${w.priority} priority</small><button onclick="buy('${w.id}')">I bought it</button> <button onclick="edit('wish','${w.id}')">Edit</button></p>`).join('')},
+Authors(){return group('authors')},Genres(){return `<small>Suggested: ${GENRES}</small>`+group('genres')},
+'Quotes & Notes'(){return `<p><button class="pri" onclick="form('quotes')">Add quote or note</button></p>`+S.quotes.map(x=>`<p class="card" onclick="edit('quotes','${x.id}')">${esc(x.text)}<small>${esc(x.book)}, page ${esc(x.page)}. ${esc(x.tags)}</small></p>`).join('')},
+Scan(){return `<p><button class="pri" onclick="start()">Start camera</button> <button onclick="torch()">Torch</button></p><video id="vid" playsinline muted></video><label>Or type the ISBN<input id="man" inputmode="numeric"></label><button onclick="lookup($('#man').value)">Find book</button> <button onclick="form('books')">Add manually</button><p id="msg"></p>`},
+Settings(){return `<label>Yearly reading goal<input type="number" value="${S.goal}" onchange="S.goal=+this.value;save()"></label><label>Remind me this many days before due<input type="number" value="${S.days}" onchange="S.days=+this.value;save()"></label><p><button onclick="theme()">Light or dark</button> <button class="pri" onclick="backup()">Backup (JSON)</button> <button onclick="csv('books')">Export CSV</button></p><label>Restore a JSON backup<input type="file" accept=".json" onchange="restore(this.files[0])"></label>`}};
+function group(k){const c=count(S.books.filter(b=>b.archived!=='Yes').flatMap(b=>split(b[k])));return '<p>'+Object.keys(c).sort().map(n=>`<button data-n="${esc(n)}" onclick="q=this.dataset.n;filt='';go('My Books')">${esc(n)} (${c[n]})</button> `).join('')+'</p>'}
+function pick(){const a=S.books.filter(b=>b.status==='Not Started'&&b.archived!=='Yes');alert(a.length?'Try: '+a[Math.random()*a.length|0].title:'No unstarted books.')}
+function back(id){const l=byId('loans',id),c=prompt('Condition on return','Good');if(c===null)return;Object.assign(l,{returned:today(),state:'Returned',conditionBack:c});save();render()}
+
+async function start(){stop();try{ctl=await new ZXingBrowser.BrowserMultiFormatReader().decodeFromConstraints({video:{facingMode:'environment'}},$('#vid'),r=>{const c=r?.getText();if(c&&/^97[89]\d{10}$/.test(c)){stop();lookup(c)}})}catch(e){$('#msg').textContent='Camera unavailable. Open this page over https and allow camera access, or type the ISBN.'}}
+function stop(){ctl?.stop();ctl=null}
+let lit=false;function torch(){ctl?.switchTorch?ctl.switchTorch(lit=!lit):alert('Torch not supported here.')}
+async function lookup(raw){const i=isbn13(raw);if(i.length!==13)return alert('Enter a 10 or 13 digit ISBN.');
+ const dup=S.books.find(b=>isbn13(b.isbn)===i);if(dup)return alert('You already own this: '+dup.title);
+ let b={isbn:i};$('#msg').textContent='Searching…';
+ try{const v=(await(await fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:'+i)).json()).items?.[0].volumeInfo;
+  if(v)b={...b,title:v.title,subtitle:v.subtitle,authors:v.authors?.join(', '),publisher:v.publisher,year:v.publishedDate,pages:v.pageCount,description:v.description,genres:v.categories?.join(', '),cover:v.imageLinks?.thumbnail?.replace('http:','https:'),language:v.language}}catch(e){}
+ if(!b.title)try{const v=(await(await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${i}&format=json&jscmd=data`)).json())['ISBN:'+i];
+  if(v)b={...b,title:v.title,authors:v.authors?.map(a=>a.name).join(', '),publisher:v.publishers?.[0]?.name,year:v.publish_date,pages:v.number_of_pages,cover:v.cover?.medium}}catch(e){}
+ if($('#msg'))$('#msg').textContent=b.title?'Found. Check the details and save.':'Not found. Fill in the details by hand.';form('books',b)}
+
+function file(name,text,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type}));a.download=name;a.click()}
+function backup(){S.backup=today();save();file('gakumo-library-'+today()+'.json',JSON.stringify(S),'application/json')}
+function csv(k){const h=['code',...F[k].map(f=>f.split(':')[0].replace('*',''))];if(k==='loans')h[0]='book';
+ const cell=v=>'"'+String(v??'').replace(/^[=+@-]/,"'$&").replace(/"/g,'""')+'"';
+ file(k+'.csv',[h,...S[k].map(r=>h.map(n=>n==='book'?byId('books',r.book)?.title:r[n]))].map(r=>r.map(cell).join()).join('\n'),'text/csv')}
+async function restore(f){try{const d=JSON.parse(await f.text());if(!['books','loans','wish','quotes'].every(k=>Array.isArray(d[k])))throw 0;
+ if(confirm('Replace everything with this backup?')){S=d;save();render()}}catch(e){alert('That is not a library backup file.')}}
+function theme(){const r=document.documentElement;const t=(r.dataset.t||(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'))==='dark'?'light':'dark';r.dataset.t=S.theme=t;save()}
+function go(v){stop();view=v;render()}
+function render(){$('#nav').innerHTML=['Dashboard','My Books','Read Books','Unread Books','Currently Reading','Book Loans','Wishlist','Authors','Genres','Quotes & Notes','Settings'].map(n=>`<button class="${n===view?'on':''}" onclick="go('${n}')">${n}</button>`).join('');
+ $('#main').innerHTML=(V[view]||V['My Books'])()}
+const rq=indexedDB.open('gakumoLibrary',1);
+rq.onupgradeneeded=()=>rq.result.createObjectStore('s');
+rq.onsuccess=()=>{db=rq.result;const g=db.transaction('s').objectStore('s').get('all');g.onsuccess=()=>{S=g.result||S;if(S.theme)document.documentElement.dataset.t=S.theme;navigator.storage?.persist?.();render()}};
+rq.onerror=()=>render();
+</script></body></html>
